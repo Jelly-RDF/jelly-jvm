@@ -16,8 +16,6 @@ import java.util.function.Function;
 @InternalApi
 public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
 
-    // The stamp of "no prefix" (prefix id 0)
-    private static final long NO_PREFIX = 0;
     // The stamp of a prefix entry that was never set
     private static final long UNSET_PREFIX = -2;
     // The stamp of a cached IRI that is not there: no prefix entry ever has it
@@ -27,6 +25,9 @@ public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
 
         // Primary: the actual name
         public String name;
+        // The value of resets when the name was set. If it is not the current one, the entry is
+        // not set: the tables were reset since.
+        public int setAfterReset = -1;
         // The last IRI made with this name, and the stamp of the prefix it was made with (see
         // prefixStamps). Valid while the prefix entry still has that stamp.
         public long lastStamp = NO_IRI;
@@ -37,13 +38,19 @@ public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
         public Object otherIri;
     }
 
-    private final NameLookupEntry[] nameLookup;
-    private final String[] prefixes;
+    // The arrays may be longer than the tables, if they were reset to smaller sizes
+    private NameLookupEntry[] nameLookup = new NameLookupEntry[1];
+    private String[] prefixes = new String[1];
     // For each prefix id, a stamp that is unique to the value the entry has now: set from a counter
     // whenever the entry is set. A name's cached IRI is valid if its stamp is that of the prefix
     // asked for, which is one compare, for both the prefix id and whether the entry was replaced.
-    private final long[] prefixStamps;
-    private long lastStamp = NO_PREFIX;
+    // Prefix id 0 (no prefix) gets a new stamp when the tables are reset.
+    private long[] prefixStamps = new long[1];
+    private long lastStamp = 0;
+
+    private int nameTableSize;
+    private int prefixTableSize;
+    private int resets = 0;
 
     private int lastPrefixIdReference = 0;
     private int lastNameIdReference = 0;
@@ -67,37 +74,40 @@ public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
      * @param iriFactory A function that creates an IRI from a string.
      */
     public NameDecoderImpl(int prefixTableSize, int nameTableSize, Function<String, TIri> iriFactory) {
-        this(prefixTableSize, nameTableSize, iriFactory, null);
+        this.iriFactory = iriFactory;
+        reset(prefixTableSize, nameTableSize);
     }
 
     /**
-     * Creates a new NameDecoder.
+     * Empties the tables and sets their sizes, as for new stream options. The old entries are not
+     * cleared one by one, only marked as not set, and the arrays are kept if they are large enough:
+     * a stream may restate its options many times. The characters of IRIs counted so far are kept.
      *
      * @param prefixTableSize The size of the prefix lookup table.
      * @param nameTableSize The size of the name lookup table.
-     * @param iriFactory A function that creates an IRI from a string.
-     * @param previous The name decoder of the same stream that this one replaces, whose characters of
-     *                 entries and IRIs count towards the limit of this one. May be null.
      */
-    public NameDecoderImpl(
-        int prefixTableSize,
-        int nameTableSize,
-        Function<String, TIri> iriFactory,
-        NameDecoderImpl<?> previous
-    ) {
-        this.iriFactory = iriFactory;
-        if (previous != null) {
-            excessIriChars = previous.excessIriChars;
+    public void reset(int prefixTableSize, int nameTableSize) {
+        if (nameTableSize + 1 > nameLookup.length) {
+            final int oldLength = nameLookup.length;
+            nameLookup = Arrays.copyOf(nameLookup, nameTableSize + 1);
+            for (int i = Math.max(oldLength, 1); i < nameLookup.length; i++) {
+                nameLookup[i] = new NameLookupEntry();
+            }
         }
-        nameLookup = new NameLookupEntry[nameTableSize + 1];
-        prefixes = new String[prefixTableSize + 1];
-        prefixStamps = new long[prefixTableSize + 1];
+        if (prefixTableSize + 1 > prefixes.length) {
+            prefixes = new String[prefixTableSize + 1];
+            prefixStamps = new long[prefixTableSize + 1];
+        }
+        this.nameTableSize = nameTableSize;
+        this.prefixTableSize = prefixTableSize;
+        resets++;
+        // All new stamps are larger than the ones of the IRIs cached so far, so none of them match
         Arrays.fill(prefixStamps, UNSET_PREFIX);
-        prefixStamps[0] = NO_PREFIX;
-
-        for (int i = 1; i < nameTableSize + 1; i++) {
-            nameLookup[i] = new NameLookupEntry();
-        }
+        prefixStamps[0] = ++lastStamp;
+        lastPrefixIdReference = 0;
+        lastNameIdReference = 0;
+        lastPrefixIdSet = 0;
+        lastNameIdSet = 0;
     }
 
     /**
@@ -125,19 +135,19 @@ public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
         //   else lastNameIdSet = id;
         // Same code is used in the methods below.
         lastNameIdSet = ((lastNameIdSet + 1) & ((id - 1) >> 31)) + id;
-        try {
-            NameLookupEntry entry = nameLookup[lastNameIdSet];
-            entry.name = value;
-            // The cached IRIs were made with the old name
-            entry.lastStamp = NO_IRI;
-            entry.lastIri = null;
-            entry.otherStamp = NO_IRI;
-            entry.otherIri = null;
-        } catch (ArrayIndexOutOfBoundsException | NullPointerException e) {
+        if (lastNameIdSet <= 0 || lastNameIdSet > nameTableSize) {
             throw new RdfProtoDeserializationError(
                 "Name entry with ID %d is out of bounds of the name lookup table.".formatted(id)
             );
         }
+        final NameLookupEntry entry = nameLookup[lastNameIdSet];
+        entry.name = value;
+        entry.setAfterReset = resets;
+        // The cached IRIs were made with the old name
+        entry.lastStamp = NO_IRI;
+        entry.lastIri = null;
+        entry.otherStamp = NO_IRI;
+        entry.otherIri = null;
     }
 
     /**
@@ -161,7 +171,7 @@ public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
     @Override
     public void updatePrefixes(int id, String value) {
         lastPrefixIdSet = ((lastPrefixIdSet + 1) & ((id - 1) >> 31)) + id;
-        if (lastPrefixIdSet <= 0 || lastPrefixIdSet >= prefixes.length) {
+        if (lastPrefixIdSet <= 0 || lastPrefixIdSet > prefixTableSize) {
             throw new RdfProtoDeserializationError(
                 "Prefix entry with ID %d is out of bounds of the prefix lookup table.".formatted(id)
             );
@@ -254,7 +264,7 @@ public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
         } else {
             final String name = nameEntry.name;
             final String prefix = prefixes[prefixId];
-            if (name == null || (prefixId != 0 && prefix == null)) {
+            if (nameEntry.setAfterReset != resets || stamp == UNSET_PREFIX) {
                 throw new RdfProtoDeserializationError(
                     prefixId == 0
                         ? "Encountered an invalid IRI reference. No prefix, Name ID: %d".formatted(originalNameId)

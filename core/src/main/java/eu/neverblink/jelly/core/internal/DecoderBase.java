@@ -45,17 +45,11 @@ public abstract class DecoderBase<TNode, TDatatype> {
 
     /**
      * Empties the name, prefix and datatype lookups, with the sizes the table size getters return
-     * now. The new name decoder counts on from the characters of entries and IRIs of the old one,
-     * so that resetting the lookups does not reset that limit.
+     * now.
      */
     protected final void resetLookups() {
         if (nameDecoder != null) {
-            nameDecoder = new NameDecoderImpl<>(
-                getPrefixTableSize(),
-                getNameTableSize(),
-                converter::makeIriNode,
-                nameDecoder
-            );
+            nameDecoder.reset(getPrefixTableSize(), getNameTableSize());
         }
         datatypeLookup = null;
     }

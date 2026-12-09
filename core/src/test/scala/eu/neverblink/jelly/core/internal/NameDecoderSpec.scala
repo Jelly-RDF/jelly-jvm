@@ -230,3 +230,58 @@ class NameDecoderSpec extends AnyWordSpec, Matchers:
       }
     }
   }
+
+  "reset" should {
+    "forget the names and prefixes set before" in {
+      val dec = makeDecoder(smallOptions)
+      dec.updatePrefixes(rdfPrefixEntry(1, "https://test.org/"))
+      dec.updateNames(rdfNameEntry(1, "Cake"))
+      dec.updateNames(rdfNameEntry(2, "Pie"))
+      dec.decodeRaw(1, 1) should be("https://test.org/Cake")
+      dec.decodeRaw(0, 2) should be("Pie")
+      dec.reset(8, 16)
+      // Also the IRIs cached before
+      an[RdfProtoDeserializationError] should be thrownBy dec.decodeRaw(1, 1)
+      an[RdfProtoDeserializationError] should be thrownBy dec.decodeRaw(0, 2)
+      dec.updateNames(rdfNameEntry(1, "Cake"))
+      an[RdfProtoDeserializationError] should be thrownBy dec.decodeRaw(1, 1)
+      dec.decodeRaw(0, 1) should be("Cake")
+    }
+
+    "start the default IDs over" in {
+      val dec = makeDecoder(smallOptions)
+      dec.updatePrefixes(rdfPrefixEntry(0, "https://a.org/"))
+      dec.updateNames(rdfNameEntry(0, "a"))
+      dec.decode(1, 0) should be("https://a.org/a")
+      dec.reset(8, 16)
+      dec.updatePrefixes(rdfPrefixEntry(0, "https://b.org/"))
+      dec.updateNames(rdfNameEntry(0, "b"))
+      dec.decodeRaw(1, 1) should be("https://b.org/b")
+      dec.decode(1, 0) should be("https://b.org/b")
+    }
+
+    "apply smaller table sizes" in {
+      val dec = makeDecoder(smallOptions)
+      dec.updatePrefixes(rdfPrefixEntry(8, "https://test.org/"))
+      dec.updateNames(rdfNameEntry(16, "Cake"))
+      dec.reset(4, 8)
+      an[RdfProtoDeserializationError] should be thrownBy dec.updateNames(rdfNameEntry(9, "Cake"))
+      an[RdfProtoDeserializationError] should be thrownBy dec.updatePrefixes(
+        rdfPrefixEntry(5, "https://test.org/"),
+      )
+      an[RdfProtoDeserializationError] should be thrownBy dec.decodeRaw(8, 16)
+      an[RdfProtoDeserializationError] should be thrownBy dec.decodeRaw(0, 16)
+      dec.updatePrefixes(rdfPrefixEntry(4, "https://test.org/"))
+      dec.updateNames(rdfNameEntry(8, "Pie"))
+      dec.decodeRaw(4, 8) should be("https://test.org/Pie")
+    }
+
+    "apply larger table sizes" in {
+      val dec = makeDecoder(smallOptions)
+      dec.reset(32, 64)
+      dec.updatePrefixes(rdfPrefixEntry(32, "https://test.org/"))
+      dec.updateNames(rdfNameEntry(64, "Cake"))
+      dec.decodeRaw(32, 64) should be("https://test.org/Cake")
+      an[RdfProtoDeserializationError] should be thrownBy dec.updateNames(rdfNameEntry(65, "Cake"))
+    }
+  }
