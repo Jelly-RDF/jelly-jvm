@@ -49,8 +49,15 @@ public final class RowSetReaderJelly implements RowSetReader {
      * @param supportedOptions options supported by the reader
      * @param maxRowsPerFrame largest row count a single frame may declare
      * @param requireTrailer whether to throw when the stream ends without a trailer
+     * @param maxValuesPerEntry how many values the stream may have per entry it takes to encode
+     *        them, or 0 for no limit, see {@link JellySparqlConstants#DEFAULT_MAX_VALUES_PER_ENTRY}
      */
-    public record Options(SparqlResultsOptions supportedOptions, int maxRowsPerFrame, boolean requireTrailer) {
+    public record Options(
+        SparqlResultsOptions supportedOptions,
+        int maxRowsPerFrame,
+        boolean requireTrailer,
+        int maxValuesPerEntry
+    ) {
         public Options() {
             this(JellySparqlOptions.DEFAULT_SUPPORTED_OPTIONS);
         }
@@ -61,6 +68,10 @@ public final class RowSetReaderJelly implements RowSetReader {
 
         public Options(SparqlResultsOptions supportedOptions, int maxRowsPerFrame) {
             this(supportedOptions, maxRowsPerFrame, false);
+        }
+
+        public Options(SparqlResultsOptions supportedOptions, int maxRowsPerFrame, boolean requireTrailer) {
+            this(supportedOptions, maxRowsPerFrame, requireTrailer, JellySparqlConstants.DEFAULT_MAX_VALUES_PER_ENTRY);
         }
 
         /**
@@ -80,7 +91,22 @@ public final class RowSetReaderJelly implements RowSetReader {
                 context.getInt(JellySparqlLanguage.SYMBOL_MAX_ROWS_PER_FRAME, this.maxRowsPerFrame),
                 context.isDefined(JellySparqlLanguage.SYMBOL_REQUIRE_TRAILER)
                     ? context.isTrue(JellySparqlLanguage.SYMBOL_REQUIRE_TRAILER)
-                    : this.requireTrailer
+                    : this.requireTrailer,
+                context.getInt(JellySparqlLanguage.SYMBOL_MAX_VALUES_PER_ENTRY, this.maxValuesPerEntry)
+            );
+        }
+
+        private SparqlDecoder decoder(
+            JenaSparqlConverterFactory converterFactory,
+            SparqlResultsHandler<Node> handler,
+            SparqlResultsOptions supportedOptions
+        ) {
+            return converterFactory.decoder(
+                handler,
+                supportedOptions,
+                maxRowsPerFrame,
+                Math.max(JellySparqlConstants.DEFAULT_MAX_VALUES_PER_FRAME_READ, maxRowsPerFrame),
+                maxValuesPerEntry
             );
         }
     }
@@ -133,10 +159,10 @@ public final class RowSetReaderJelly implements RowSetReader {
     public void readAll(InputStream in, Context context, Consumer<QueryExecResult> consumer) {
         final Options options = this.options.withContext(context);
         final RowCollector handler = new RowCollector();
-        final SparqlDecoder decoder = converterFactory.decoder(
+        final SparqlDecoder decoder = options.decoder(
+            converterFactory,
             handler,
-            options.supportedOptions().clone().setStreamType(SparqlStreamType.PUNCTUATED),
-            options.maxRowsPerFrame()
+            options.supportedOptions().clone().setStreamType(SparqlStreamType.PUNCTUATED)
         );
         try {
             final FrameReader reader = openReader(in, decoder, options);
@@ -166,11 +192,7 @@ public final class RowSetReaderJelly implements RowSetReader {
      */
     private Object readInternal(InputStream in, Options options) {
         final RowCollector handler = new RowCollector();
-        final SparqlDecoder decoder = converterFactory.decoder(
-            handler,
-            options.supportedOptions(),
-            options.maxRowsPerFrame()
-        );
+        final SparqlDecoder decoder = options.decoder(converterFactory, handler, options.supportedOptions());
         try {
             final FrameReader reader = openReader(in, decoder, options);
             final Object result = nextResult(handler, reader, decoder);

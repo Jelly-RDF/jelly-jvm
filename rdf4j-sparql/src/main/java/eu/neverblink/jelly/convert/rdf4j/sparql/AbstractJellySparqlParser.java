@@ -85,6 +85,7 @@ public abstract class AbstractJellySparqlParser extends AbstractQueryResultParse
         settings.add(JellySparqlParserSettings.MAX_PREFIX_TABLE_SIZE);
         settings.add(JellySparqlParserSettings.MAX_DATATYPE_TABLE_SIZE);
         settings.add(JellySparqlParserSettings.MAX_ROWS_PER_FRAME);
+        settings.add(JellySparqlParserSettings.MAX_VALUES_PER_ENTRY);
         settings.add(JellySparqlParserSettings.REQUIRE_TRAILER);
         settings.add(JellySparqlParserSettings.PUNCTUATED);
         return settings;
@@ -143,7 +144,8 @@ public abstract class AbstractJellySparqlParser extends AbstractQueryResultParse
             resultsHandler,
             readSupportedOptions(),
             maxRows,
-            Math.max(JellySparqlConstants.DEFAULT_MAX_VALUES_PER_FRAME_READ, maxRows)
+            Math.max(JellySparqlConstants.DEFAULT_MAX_VALUES_PER_FRAME_READ, maxRows),
+            getParserConfig().get(JellySparqlParserSettings.MAX_VALUES_PER_ENTRY)
         );
         resultsHandler.decoder = decoder;
         boolean lastFrameHadTrailer = false;

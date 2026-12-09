@@ -46,6 +46,11 @@ public abstract sealed class ProtoDecoderImpl<TNode, TDatatype> extends ProtoDec
     private TNode defaultGraphNode = null;
     // Rows of the current RDF message that were not assigned to a finished message yet
     private long rowsInCurrentMessage = 0;
+    private final RowBudget rowBudget = new RowBudget(
+        JellyConstants.MAX_ROWS_PER_ENTRY,
+        JellyConstants.ROWS_BEFORE_RATIO_CHECK,
+        "statements"
+    );
 
     public ProtoDecoderImpl(
         ProtoDecoderConverter<TNode, TDatatype> converter,
@@ -141,7 +146,7 @@ public abstract sealed class ProtoDecoderImpl<TNode, TDatatype> extends ProtoDec
             protoHandler.handleMessageEnd();
         }
         this.currentOptions = options;
-        // Recreated on next use, with the new table sizes
+        // With the new table sizes
         resetLookups();
         columnDecoder.setRdfVersions(options.getRdfVersionValue(), supportedOptions.getRdfVersionValue());
     }
@@ -261,6 +266,7 @@ public abstract sealed class ProtoDecoderImpl<TNode, TDatatype> extends ProtoDec
         }
         final RepeatedInt messageLengths = batch.getMessageLengths();
         checkMessageLengths(messageLengths, rows);
+        rowBudget.add(rows, entries(batch));
 
         columnDecoder.applyLookupEntries(batch.getNames(), batch.getPrefixes(), batch.getDatatypes());
         if (!batch.getNamespaces().isEmpty()) {
@@ -324,6 +330,22 @@ public abstract sealed class ProtoDecoderImpl<TNode, TDatatype> extends ProtoDec
             endMessage();
             nextBoundary++;
         }
+    }
+
+    /** The entries that encode the batch's rows, see {@link RowBudget}. */
+    private static long entries(RdfColumnBatch batch) {
+        return (
+            1 +
+            RowBudget.entries(batch.getSubjects()) +
+            RowBudget.entries(batch.getPredicates()) +
+            RowBudget.entries(batch.getObjects()) +
+            RowBudget.entries(batch.getGraphs()) +
+            RowBudget.entries(batch.getNames()) +
+            RowBudget.entries(batch.getPrefixes()) +
+            RowBudget.entries(batch.getDatatypes()) +
+            batch.getNamespaces().size() +
+            batch.getMessageLengths().size()
+        );
     }
 
     private void checkMessageLengths(RepeatedInt messageLengths, int rows) {

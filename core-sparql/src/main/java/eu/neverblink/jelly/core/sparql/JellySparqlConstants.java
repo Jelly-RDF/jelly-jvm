@@ -46,6 +46,23 @@ public final class JellySparqlConstants {
      */
     public static final int DEFAULT_MAX_VALUES_PER_FRAME_READ = 1 << 24;
 
+    /**
+     * How many values (rows × variables, or rows if there are no variables) a stream may have
+     * before the limit of values per entry applies.
+     */
+    public static final long VALUES_BEFORE_RATIO_CHECK = 1 << 20;
+
+    /**
+     * How many values a reader accepts per entry it takes to encode them (a value in a column or a
+     * lookup entry, each at least a byte), unless told otherwise.
+     * <p>
+     * A frame can repeat one value in all of its rows, so without this limit, a few hundred bytes
+     * of frames could make the reader produce millions of rows. Results that repeat the same values
+     * a lot, e.g., sorted by a variable with few values, can have more values per entry. To read
+     * such results from a source you trust, raise the limit, or set it to 0 to turn it off.
+     */
+    public static final int DEFAULT_MAX_VALUES_PER_ENTRY = 10;
+
     public static final int PROTO_VERSION_1_0_X = 1;
     public static final int PROTO_VERSION = PROTO_VERSION_1_0_X;
 

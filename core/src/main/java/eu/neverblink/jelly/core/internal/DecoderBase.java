@@ -17,7 +17,7 @@ import eu.neverblink.jelly.core.proto.v1.*;
 public abstract class DecoderBase<TNode, TDatatype> {
 
     protected final ProtoDecoderConverter<TNode, TDatatype> converter;
-    private NameDecoder<TNode> nameDecoder = null;
+    private NameDecoderImpl<TNode> nameDecoder = null;
     private DecoderLookup<TDatatype> datatypeLookup = null;
 
     protected TNode lastSubject = null;
@@ -44,11 +44,19 @@ public abstract class DecoderBase<TNode, TDatatype> {
     }
 
     /**
-     * Drops the name, prefix and datatype lookups. They are recreated empty on next use, with
-     * whatever sizes the table size getters return at that point.
+     * Empties the name, prefix and datatype lookups, with the sizes the table size getters return
+     * now. The new name decoder counts on from the characters of entries and IRIs of the old one,
+     * so that resetting the lookups does not reset that limit.
      */
     protected final void resetLookups() {
-        nameDecoder = null;
+        if (nameDecoder != null) {
+            nameDecoder = new NameDecoderImpl<>(
+                getPrefixTableSize(),
+                getNameTableSize(),
+                converter::makeIriNode,
+                nameDecoder
+            );
+        }
         datatypeLookup = null;
     }
 

@@ -48,6 +48,20 @@ class SparqlDecoderHardeningSpec extends AnyWordSpec, Matchers:
       maxValuesPerFrame,
     )
 
+  private def newDecoder(
+      handler: SparqlResultsHandler[Node],
+      maxRowsPerFrame: Int,
+      maxValuesPerFrame: Int,
+      maxValuesPerEntry: Int,
+  ) =
+    MockSparqlConverterFactory.decoder(
+      handler,
+      JellySparqlOptions.DEFAULT_SUPPORTED_OPTIONS,
+      maxRowsPerFrame,
+      maxValuesPerFrame,
+      maxValuesPerEntry,
+    )
+
   private def newStrictDecoder(handler: SparqlResultsHandler[Node] = ResultsCollector()) =
     StrictMockSparqlConverterFactory.decoder(handler, JellySparqlOptions.DEFAULT_SUPPORTED_OPTIONS)
 
@@ -165,8 +179,62 @@ class SparqlDecoderHardeningSpec extends AnyWordSpec, Matchers:
       // 2^24 + 1 empty cells in one column: over the default values limit, within the row limit
       val rows = JellySparqlConstants.DEFAULT_MAX_VALUES_PER_FRAME_READ + 1
       val handler = BoundedHandler(limit = rows)
-      newDecoder(handler, maxRowsPerFrame = rows)
-        .ingestFrame(oneVariableFrame(rows).addColumns(RdfColumn.newInstance()))
+      // The empty column leaves the variable unbound in every row, which only the limit of values
+      // per entry rejects
+      expectRejected(
+        newDecoder(handler, maxRowsPerFrame = rows)
+          .ingestFrame(oneVariableFrame(rows).addColumns(RdfColumn.newInstance())),
+      ).getMessage should include("values per entry allowed")
+    }
+  }
+
+  "the values of a stream (rows × variables)" should {
+    val rows = JellySparqlConstants.VALUES_BEFORE_RATIO_CHECK.toInt / 4
+    // One IRI repeated in all rows: a run of 15 + (rows - 17) + 2 cells
+    def repeatedColumn() = iriColumn(Seq(1)).addLayouts(15).addLayouts(rows - 17)
+    def firstFrame() =
+      oneVariableFrame(rows)
+        .addNames(RdfLookupEntryPacked.newInstance().setId(1).addValues("https://test.org/x"))
+        .addColumns(repeatedColumn())
+    def nextFrame() =
+      SparqlResultsFrame.newInstance().setRowCount(rows).addColumns(repeatedColumn())
+
+    "be accepted up to the values allowed without a check" in {
+      val handler = BoundedHandler(limit = 4 * rows)
+      val decoder = newDecoder(handler)
+      decoder.ingestFrame(firstFrame())
+      for _ <- 1 until 4 do decoder.ingestFrame(nextFrame())
+    }
+
+    "be rejected above that, when the frames repeat a value in all rows" in {
+      val handler = BoundedHandler(limit = 4 * rows)
+      val decoder = newDecoder(handler)
+      decoder.ingestFrame(firstFrame())
+      for _ <- 1 until 4 do decoder.ingestFrame(nextFrame())
+      expectRejected(decoder.ingestFrame(nextFrame())).getMessage should include(
+        s"more than the ${JellySparqlConstants.DEFAULT_MAX_VALUES_PER_ENTRY} values per entry allowed",
+      )
+    }
+
+    "count rows of no variables as one value each" in {
+      val handler = BoundedHandler(limit = 4 * rows)
+      val decoder = newDecoder(handler)
+      decoder.ingestFrame(frameWithRowCount(rows))
+      for _ <- 1 until 4 do decoder.ingestFrame(SparqlResultsFrame.newInstance().setRowCount(rows))
+      expectRejected(decoder.ingestFrame(SparqlResultsFrame.newInstance().setRowCount(rows)))
+        .getMessage should include("values per entry allowed")
+    }
+
+    "be accepted with the limit turned off" in {
+      val handler = BoundedHandler(limit = 10 * rows)
+      val decoder = newDecoder(
+        handler,
+        JellySparqlConstants.DEFAULT_MAX_ROWS_PER_FRAME,
+        JellySparqlConstants.DEFAULT_MAX_VALUES_PER_FRAME_READ,
+        maxValuesPerEntry = 0,
+      )
+      decoder.ingestFrame(firstFrame())
+      for _ <- 1 until 10 do decoder.ingestFrame(nextFrame())
     }
   }
 

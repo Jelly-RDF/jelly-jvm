@@ -1,6 +1,7 @@
 package eu.neverblink.jelly.core.internal;
 
 import eu.neverblink.jelly.core.InternalApi;
+import eu.neverblink.jelly.core.JellyConstants;
 import eu.neverblink.jelly.core.NameDecoder;
 import eu.neverblink.jelly.core.RdfProtoDeserializationError;
 import eu.neverblink.jelly.core.proto.v1.RdfNameEntry;
@@ -52,6 +53,12 @@ public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
 
     private final Function<String, TIri> iriFactory;
 
+    // For the limit in JellyConstants.MAX_IRI_CHARS_PER_ENTRY_CHAR (N). Each IRI longer than N
+    // adds length - N. Setting a prefix subtracts N × its length, and so does using a name in such
+    // an IRI for the first time. The stream is rejected when this goes over
+    // IRI_CHARS_BEFORE_RATIO_CHECK.
+    private long excessIriChars;
+
     /**
      * Creates a new NameDecoder.
      *
@@ -60,7 +67,28 @@ public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
      * @param iriFactory A function that creates an IRI from a string.
      */
     public NameDecoderImpl(int prefixTableSize, int nameTableSize, Function<String, TIri> iriFactory) {
+        this(prefixTableSize, nameTableSize, iriFactory, null);
+    }
+
+    /**
+     * Creates a new NameDecoder.
+     *
+     * @param prefixTableSize The size of the prefix lookup table.
+     * @param nameTableSize The size of the name lookup table.
+     * @param iriFactory A function that creates an IRI from a string.
+     * @param previous The name decoder of the same stream that this one replaces, whose characters of
+     *                 entries and IRIs count towards the limit of this one. May be null.
+     */
+    public NameDecoderImpl(
+        int prefixTableSize,
+        int nameTableSize,
+        Function<String, TIri> iriFactory,
+        NameDecoderImpl<?> previous
+    ) {
         this.iriFactory = iriFactory;
+        if (previous != null) {
+            excessIriChars = previous.excessIriChars;
+        }
         nameLookup = new NameLookupEntry[nameTableSize + 1];
         prefixes = new String[prefixTableSize + 1];
         prefixStamps = new long[prefixTableSize + 1];
@@ -139,6 +167,7 @@ public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
             );
         }
         prefixes[lastPrefixIdSet] = value;
+        excessIriChars -= JellyConstants.MAX_IRI_CHARS_PER_ENTRY_CHAR * value.length();
         // A new stamp: the IRIs cached with the old value of this entry no longer match
         prefixStamps[lastPrefixIdSet] = ++lastStamp;
     }
@@ -235,7 +264,11 @@ public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
                           )
                 );
             }
-            iri = iriFactory.apply(prefixId == 0 ? name : prefix.concat(name));
+            final String value = prefixId == 0 ? name : prefix.concat(name);
+            if (value.length() > JellyConstants.MAX_IRI_CHARS_PER_ENTRY_CHAR) {
+                countLongIri(value, nameEntry);
+            }
+            iri = iriFactory.apply(value);
         }
         // The last IRI becomes the other one
         nameEntry.otherStamp = nameEntry.lastStamp;
@@ -243,5 +276,25 @@ public final class NameDecoderImpl<TIri> implements NameDecoder<TIri> {
         nameEntry.lastStamp = stamp;
         nameEntry.lastIri = iri;
         return iri;
+    }
+
+    /**
+     * Counts an IRI longer than {@link JellyConstants#MAX_IRI_CHARS_PER_ENTRY_CHAR}. Shorter IRIs
+     * are always allowed, so they are not counted.
+     *
+     * @throws RdfProtoDeserializationError if the stream made too many characters of IRIs
+     */
+    private void countLongIri(String iri, NameLookupEntry nameEntry) {
+        excessIriChars += iri.length() - JellyConstants.MAX_IRI_CHARS_PER_ENTRY_CHAR;
+        if (nameEntry.lastStamp == NO_IRI) {
+            // The first use of the name since it was set
+            excessIriChars -= JellyConstants.MAX_IRI_CHARS_PER_ENTRY_CHAR * nameEntry.name.length();
+        }
+        if (excessIriChars > JellyConstants.IRI_CHARS_BEFORE_RATIO_CHECK) {
+            throw new RdfProtoDeserializationError(
+                "The stream made too many characters of IRIs for the length of its prefixes and names. " +
+                    "See JellyConstants.MAX_IRI_CHARS_PER_ENTRY_CHAR."
+            );
+        }
     }
 }
