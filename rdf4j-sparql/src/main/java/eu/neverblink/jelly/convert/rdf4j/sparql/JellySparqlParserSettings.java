@@ -93,4 +93,13 @@ public final class JellySparqlParserSettings {
         "Maximum number of rows accepted in a single frame",
         JellySparqlConstants.DEFAULT_MAX_ROWS_PER_FRAME
     );
+
+    /**
+     * See {@link JellySparqlConstants#DEFAULT_MAX_VALUES_PER_ENTRY}.
+     */
+    public static final IntegerRioSetting MAX_VALUES_PER_ENTRY = new IntegerRioSetting(
+        "eu.neverblink.jelly.convert.rdf4j.sparql.maxValuesPerEntry",
+        "Maximum number of values (rows × variables) per entry in the columns and lookups, or 0 for no limit",
+        JellySparqlConstants.DEFAULT_MAX_VALUES_PER_ENTRY
+    );
 }

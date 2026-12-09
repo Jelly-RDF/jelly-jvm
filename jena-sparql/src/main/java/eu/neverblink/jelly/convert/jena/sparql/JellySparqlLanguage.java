@@ -119,6 +119,14 @@ public final class JellySparqlLanguage {
     public static final Symbol SYMBOL_MAX_ROWS_PER_FRAME = Symbol.create(SYMBOL_NS + "maxRowsPerFrame");
 
     /**
+     * Symbol for how many values (rows × variables) a stream may have per entry it takes to
+     * encode them, or 0 for no limit. See JellySparqlConstants.DEFAULT_MAX_VALUES_PER_ENTRY.
+     * <p>
+     * Set this in Jena's Context to an integer (not long!) value.
+     */
+    public static final Symbol SYMBOL_MAX_VALUES_PER_ENTRY = Symbol.create(SYMBOL_NS + "maxValuesPerEntry");
+
+    /**
      * Symbol for making the reader throw when a stream ends without a trailer. (DISABLED by
      * default)
      * <p>

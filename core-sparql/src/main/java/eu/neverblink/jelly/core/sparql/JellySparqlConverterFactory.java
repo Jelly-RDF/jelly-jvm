@@ -97,12 +97,43 @@ public abstract class JellySparqlConverterFactory<
         int maxRowsPerFrame,
         int maxValuesPerFrame
     ) {
+        return decoder(
+            handler,
+            supportedOptions,
+            maxRowsPerFrame,
+            maxValuesPerFrame,
+            JellySparqlConstants.DEFAULT_MAX_VALUES_PER_ENTRY
+        );
+    }
+
+    /**
+     * Create a new {@link SparqlDecoder} pushing the decoded results to the given handler.
+     *
+     * @param handler handler for the decoded results
+     * @param supportedOptions supported options for the decoder
+     * @param maxRowsPerFrame largest row count a frame may declare. Capped by
+     *        {@link JellySparqlConstants#MAX_ROWS_PER_FRAME}.
+     * @param maxValuesPerFrame largest number of values (rows × variables) a frame may declare.
+     *        The decoder allocates room for all of them, see
+     *        {@link JellySparqlConstants#DEFAULT_MAX_VALUES_PER_FRAME_READ}.
+     * @param maxValuesPerEntry how many values the stream may have per entry it takes to encode
+     *        them, or 0 for no limit. See {@link JellySparqlConstants#DEFAULT_MAX_VALUES_PER_ENTRY}.
+     * @return decoder
+     */
+    public final SparqlDecoder decoder(
+        SparqlResultsHandler<TNode> handler,
+        SparqlResultsOptions supportedOptions,
+        int maxRowsPerFrame,
+        int maxValuesPerFrame,
+        int maxValuesPerEntry
+    ) {
         return new SparqlDecoderImpl<>(
             converterFactory.decoderConverter(),
             handler,
             supportedOptions,
             maxRowsPerFrame,
-            maxValuesPerFrame
+            maxValuesPerFrame,
+            maxValuesPerEntry
         );
     }
 }

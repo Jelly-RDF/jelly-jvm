@@ -5,6 +5,7 @@ import eu.neverblink.jelly.core.ProtoDecoderConverter;
 import eu.neverblink.jelly.core.RdfProtoDeserializationError;
 import eu.neverblink.jelly.core.internal.ColumnDecoder;
 import eu.neverblink.jelly.core.internal.DecoderBase;
+import eu.neverblink.jelly.core.internal.RowBudget;
 import eu.neverblink.jelly.core.proto.v1.RdfColumn;
 import eu.neverblink.jelly.core.proto.v1.sparql.*;
 import eu.neverblink.jelly.core.sparql.JellySparqlConstants;
@@ -31,6 +32,7 @@ public final class SparqlDecoderImpl<TNode, TDatatype> extends DecoderBase<TNode
     private final SparqlResultsOptions supportedOptions;
     private final int maxRowsPerFrame;
     private final int maxValuesPerFrame;
+    private final RowBudget valueBudget;
     private final ColumnDecoder<TNode, TDatatype> columnDecoder = new ColumnDecoder<>(this);
 
     private SparqlResultsOptions currentOptions = null;
@@ -61,6 +63,24 @@ public final class SparqlDecoderImpl<TNode, TDatatype> extends DecoderBase<TNode
         int maxRowsPerFrame,
         int maxValuesPerFrame
     ) {
+        this(
+            converter,
+            handler,
+            supportedOptions,
+            maxRowsPerFrame,
+            maxValuesPerFrame,
+            JellySparqlConstants.DEFAULT_MAX_VALUES_PER_ENTRY
+        );
+    }
+
+    public SparqlDecoderImpl(
+        ProtoDecoderConverter<TNode, TDatatype> converter,
+        SparqlResultsHandler<TNode> handler,
+        SparqlResultsOptions supportedOptions,
+        int maxRowsPerFrame,
+        int maxValuesPerFrame,
+        int maxValuesPerEntry
+    ) {
         super(converter);
         this.handler = handler;
         this.freshColumns = handler.keepsColumns();
@@ -68,6 +88,11 @@ public final class SparqlDecoderImpl<TNode, TDatatype> extends DecoderBase<TNode
             supportedOptions != null ? supportedOptions : JellySparqlOptions.DEFAULT_SUPPORTED_OPTIONS;
         this.maxRowsPerFrame = Math.min(maxRowsPerFrame, JellySparqlConstants.MAX_ROWS_PER_FRAME);
         this.maxValuesPerFrame = maxValuesPerFrame;
+        this.valueBudget = new RowBudget(
+            Math.max(maxValuesPerEntry, 0),
+            JellySparqlConstants.VALUES_BEFORE_RATIO_CHECK,
+            "values"
+        );
     }
 
     // The lookup tables are sized from the stream options, and the sizes are baked in when the
@@ -167,9 +192,14 @@ public final class SparqlDecoderImpl<TNode, TDatatype> extends DecoderBase<TNode
             );
         }
 
+        // Each row counts as at least one value. With no variables, rows × variables is 0 and the
+        // frame has no columns, so without this, a few bytes could declare millions of empty rows.
+        valueBudget.add(Math.max(values, rows), entries(frame));
+
         applyLookupEntries(frame);
 
         final var columns = frame.getColumns();
+
         final int totalColumns = columns.size();
         // A frame with no rows may skip serializing columns
         final boolean noColumns = totalColumns == 0 && rows == 0;
@@ -210,6 +240,19 @@ public final class SparqlDecoderImpl<TNode, TDatatype> extends DecoderBase<TNode
 
         handler.handleRows(decodedColumns, rows, rowBuffer);
         endFrame(frame);
+    }
+
+    /** The entries that encode the frame's rows, see {@link RowBudget}. */
+    private static long entries(SparqlResultsFrame frame) {
+        long entries =
+            1 +
+            RowBudget.entries(frame.getNames()) +
+            RowBudget.entries(frame.getPrefixes()) +
+            RowBudget.entries(frame.getDatatypes());
+        for (final RdfColumn column : frame.getColumns()) {
+            entries += RowBudget.entries(column);
+        }
+        return entries;
     }
 
     /**
@@ -276,11 +319,14 @@ public final class SparqlDecoderImpl<TNode, TDatatype> extends DecoderBase<TNode
                     "In a PUNCTUATED stream, the stream options may only be repeated in the first frame of a result set."
                 );
             }
-            // Repeated options (e.g., in concatenated streams) reset the stream state.
+            // Repeated options (e.g., in concatenated streams) reset the stream state, with the new
+            // table sizes.
+            currentOptions = options;
             resetLookups();
             headerInEffect = false;
+        } else {
+            currentOptions = options;
         }
-        currentOptions = options;
         columnDecoder.setRdfVersions(options.getRdfVersionValue(), supportedOptions.getRdfVersionValue());
         if (options.getStreamTypeValue() == SparqlStreamType.PUNCTUATED_VALUE) {
             flags |= PUNCTUATED;
