@@ -192,7 +192,8 @@ public final class SparqlDecoderImpl<TNode, TDatatype> extends DecoderBase<TNode
             );
         }
 
-        // Rows of no variables count as one value each
+        // Each row counts as at least one value. With no variables, rows × variables is 0 and the
+        // frame has no columns, so without this, a few bytes could declare millions of empty rows.
         valueBudget.add(Math.max(values, rows), entries(frame));
 
         applyLookupEntries(frame);
