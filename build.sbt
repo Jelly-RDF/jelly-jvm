@@ -39,7 +39,7 @@ lazy val titaniumApiV = "2.1.1"
 lazy val titaniumNqV = "2.2.0"
 lazy val neo4jV = "5.26.0"
 lazy val protobufV = "4.37.0"
-lazy val javapoetV = "0.23.0"
+lazy val javapoetV = "0.24.0"
 lazy val jmhV = "1.37"
 lazy val grpcV = "1.86.0"
 
