@@ -26,7 +26,7 @@ ThisBuild / exportJars := false
 // Allow scalatest to control the logging output
 Test / logBuffered := false
 
-lazy val pekkoV = "2.0.0"
+lazy val pekkoV = "2.1.0"
 lazy val pekkoGrpcV = "2.0.0"
 lazy val jenaV = "6.4.0"
 // The benchmarks always run on the newest Jena, whatever jenaV is set to (CI also builds against
