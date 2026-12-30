@@ -641,11 +641,13 @@ lazy val jmh = (project in file("jmh"))
       "org.eclipse.rdf4j" % "rdf4j-rio-ntriples" % rdf4jV,
       "org.eclipse.rdf4j" % "rdf4j-rio-trig" % rdf4jV,
       "org.eclipse.rdf4j" % "rdf4j-rio-turtle" % rdf4jV,
-      "com.github.luben" % "zstd-jni" % "1.5.7-29",
+      "com.github.luben" % "zstd-jni" % "1.6.0-3",
       // The library modules only have Jena and RDF4J as provided dependencies
       "org.apache.jena" % "jena-core" % jenaBenchV,
       "org.apache.jena" % "jena-arq" % jenaBenchV,
     ) ++ rdf4jDeps ++ rdf4jSparqlDeps,
+    // RDF4J 6.0.0 depends on an older zstd-jni, and sbt treats the newer one as incompatible
+    libraryDependencySchemes += "com.github.luben" % "zstd-jni" % VersionScheme.Always,
     excludeDependencies += ExclusionRule("org.apache.jena", "jena-fuseki-main"),
     // The cache lives outside target/, so that `clean` does not throw away half a gigabyte of
     // downloads
